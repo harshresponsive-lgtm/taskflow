@@ -1,0 +1,27 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER : taskflow
+      POSTGRES_PASSWORD : password123
+      POSTGRES_DB : taskflow
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+  backend:
+     build: ./backend
+     ports:
+       - "3000:3000"
+     environment:
+      DATABASE_URL: postgres://taskflow:password123@db:5432/taskflow
+      PORT: 3000
+     depends_on:
+      - db
+  frontend:
+    build: ./frontend
+    ports:
+    - "80:80"
+    depends_on:
+     - backend
+
+volumes:
+  pgdata:
