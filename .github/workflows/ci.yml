@@ -1,0 +1,40 @@
+name: TaskFlow CI
+
+on:
+    push:
+     branches: [ main ]
+    pull_request:
+     branches: [main]
+
+jobs:
+    ci:
+      runs-on: ubuntu-latest
+      steps:
+       - name: Checkout code
+         uses: actions/checkout@v4
+       - name: Setup Node.js 22
+         uses: actions/setup-node@v4
+         with:
+            node-version: '22'
+
+       - name: backend lint & test
+         working-directory: ./app/backend
+         run: |
+           npm ci
+           npm run lint
+           npm test
+    
+       - name: frontend lint, test & build
+         working-directory: ./app/frontend
+         run: |
+           npm ci
+           npm run lint
+           npm test
+           npm run build
+
+       - name: build backend docker image
+         run: docker build -t backend ./app/backend
+       - name: build frontend docker image
+         run: docker build -t frontend ./app/frontend
+    
+            
