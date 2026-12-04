@@ -1,40 +1,99 @@
 name: TaskFlow CI
 
 on:
-    push:
-     branches: [ main ]
-    pull_request:
-     branches: [main]
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
 
 jobs:
-    ci:
-      runs-on: ubuntu-latest
-      steps:
-       - name: Checkout code
-         uses: actions/checkout@v4
-       - name: Setup Node.js 22
-         uses: actions/setup-node@v4
-         with:
-            node-version: '22'
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
 
-       - name: backend lint & test
-         working-directory: ./app/backend
-         run: |
-           npm ci
-           npm run lint
-           npm test
-    
-       - name: frontend lint, test & build
-         working-directory: ./app/frontend
-         run: |
-           npm ci
-           npm run lint
-           npm test
-           npm run build
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
 
-       - name: build backend docker image
-         run: docker build -t backend ./app/backend
-       - name: build frontend docker image
-         run: docker build -t frontend ./app/frontend
-    
-            
+      - name: Backend lint and test
+        working-directory: ./app/backend
+        run: |
+          npm ci
+          npm run lint
+          npm test
+
+      - name: Frontend lint, test, and build
+        working-directory: ./app/frontend
+        run: |
+          npm ci
+          npm run lint
+          npm test
+          npm run build
+
+      - name: Build backend Docker image
+        run: docker build -t backend ./app/backend
+
+      - name: Build frontend Docker image
+        run: docker build -t frontend ./app/frontend
+
+  publish:
+    needs: ci
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_base: ${{ steps.image.outputs.base }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure Docker image names
+        id: image
+        run: |
+          echo "base=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Login to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io \
+            -u "$GITHUB_ACTOR" \
+            --password-stdin
+
+      - name: Build backend Docker image
+        env:
+          IMAGE_BASE: ${{ steps.image.outputs.base }}
+        run: |
+          docker build \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            -t "${IMAGE_BASE}-backend:${GITHUB_SHA}" \
+            ./app/backend
+
+      - name: Build frontend Docker image
+        env:
+          IMAGE_BASE: ${{ steps.image.outputs.base }}
+        run: |
+          docker build \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            -t "${IMAGE_BASE}-frontend:${GITHUB_SHA}" \
+            ./app/frontend
+
+      - name: Push Docker images to GHCR
+        env:
+          IMAGE_BASE: ${{ steps.image.outputs.base }}
+        run: |
+          docker push "${IMAGE_BASE}-backend:${GITHUB_SHA}"
+          docker push "${IMAGE_BASE}-frontend:${GITHUB_SHA}"
+
+      - name: Verify published image names
+        env:
+          IMAGE_BASE: ${{ steps.image.outputs.base }}
+        run: |
+          echo "Backend: ${IMAGE_BASE}-backend:${GITHUB_SHA}"
+          echo "Frontend: ${IMAGE_BASE}-frontend:${GITHUB_SHA}"
+          echo "TASKFLOW_PUBLISH_OK"
