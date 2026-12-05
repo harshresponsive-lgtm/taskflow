@@ -61,6 +61,7 @@ export default function App() {
     <main className="container">
       <header className="header">
         <h1>TaskFlow</h1>
+        <h1>TaskFlow — Version 2</h1>
         <span className={`badge ${apiUp === null ? "" : apiUp ? "up" : "down"}`}>
           API: {apiUp === null ? "checking" : apiUp ? "healthy" : "down"}
         </span>
