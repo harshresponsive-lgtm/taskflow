@@ -97,3 +97,85 @@ jobs:
           echo "Backend: ${IMAGE_BASE}-backend:${GITHUB_SHA}"
           echo "Frontend: ${IMAGE_BASE}-frontend:${GITHUB_SHA}"
           echo "TASKFLOW_PUBLISH_OK"
+
+  deploy:         
+      needs: publish
+
+      if: >-
+        github.ref == 'refs/heads/main' &&
+        github.event_name == 'push' &&
+        vars.ENABLE_AZURE_DEPLOYMENT == 'true'
+
+      runs-on: ubuntu-latest
+
+      permissions:
+        contents: read
+        id-token: write
+
+      concurrency:
+        group: taskflow-production
+        cancel-in-progress: false
+
+      steps:
+        - name: Checkout code
+          uses: actions/checkout@v4
+
+        - name: Authenticate with Azure
+          uses: azure/login@v2
+          with:
+            client-id: ${{ secrets.AZURE_CLIENT_ID }}
+            tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+            subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+        - name: Prepare deployment script
+          shell: bash
+          env:
+            IMAGE_BASE: ${{ needs.publish.outputs.image_base }}
+          run: |
+            set -euo pipefail
+
+            if [[ "$IMAGE_BASE" != "ghcr.io/harshresponsive-lgtm/taskflow" ]]; then
+              echo "ERROR: Unexpected image base"
+              exit 1
+            fi
+
+            if [[ ! "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "ERROR: Invalid commit SHA"
+              exit 1
+            fi
+
+            COMPOSE_CONTENT=$(base64 -w 0 app/docker-compose.prod.yml)
+
+            {
+              printf '#!/bin/sh\n'
+              printf "set -- '%s' '%s' '%s'\n" \
+                "$IMAGE_BASE" "$GITHUB_SHA" "$COMPOSE_CONTENT"
+              cat deploy/deploy.sh
+            } > "$RUNNER_TEMP/taskflow-deploy.sh"
+
+            sh -n "$RUNNER_TEMP/taskflow-deploy.sh"
+
+            echo "Deployment script prepared"
+            echo "Version: $GITHUB_SHA"
+
+        - name: Deploy application to Azure VM
+          shell: bash
+          run: |
+            set -euo pipefail
+
+            RESULT=$(az vm run-command invoke \
+              --resource-group rg-vm-lab \
+              --name ubuntu-vm \
+              --command-id RunShellScript \
+              --scripts @"$RUNNER_TEMP/taskflow-deploy.sh" \
+              --query "value[].message" \
+              --output tsv)
+
+            printf '%s\n' "$RESULT"
+
+            if ! printf '%s\n' "$RESULT" | grep -Fxq "TASKFLOW_DEPLOY_OK"; then
+              echo "ERROR: Deployment success marker not found"
+              exit 1
+            fi
+
+            echo "Azure deployment verified successfully"
